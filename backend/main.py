@@ -194,6 +194,30 @@ async def web_manifest():
     )
 
 
+# Browsers and iOS ask for these at the site root, without a session. They are
+# served from the one copy of the artwork under /static/assets and listed as
+# exact public paths in backend/auth.py. api_route because @app.get would
+# answer HEAD with 405.
+@app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
+async def root_favicon():
+    from fastapi.responses import FileResponse
+    return FileResponse(
+        "frontend/static/assets/favicon.ico",
+        media_type="image/x-icon",
+        headers={"Cache-Control": "no-cache"}
+    )
+
+
+@app.api_route("/apple-touch-icon.png", methods=["GET", "HEAD"], include_in_schema=False)
+async def root_apple_touch_icon():
+    from fastapi.responses import FileResponse
+    return FileResponse(
+        "frontend/static/assets/apple-touch-icon.png",
+        media_type="image/png",
+        headers={"Cache-Control": "no-cache"}
+    )
+
+
 # Templates
 templates = Jinja2Templates(directory="frontend/templates")
 

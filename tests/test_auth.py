@@ -10,6 +10,7 @@ Run from the repo root:
 """
 import importlib
 import os
+import sys
 import unittest
 from contextlib import contextmanager
 
@@ -68,10 +69,71 @@ class PublicPathTests(unittest.TestCase):
     def test_public_and_private_paths(self):
         with _reloaded() as mod:
             for path in ("/health", "/manifest.webmanifest", "/sw.js",
-                         "/offline.html", "/static/app.js", "/auth/login"):
+                         "/offline.html", "/static/app.js", "/auth/login",
+                         "/favicon.ico", "/apple-touch-icon.png"):
                 self.assertTrue(mod._is_public(path), path)
             for path in ("/", "/api/playlists", "/manage"):
                 self.assertFalse(mod._is_public(path), path)
+
+    def test_root_icons_are_exact_entries_not_a_prefix(self):
+        with _reloaded() as mod:
+            for path in ("/favicon.ico.bak", "/favicon.ico/x",
+                         "/apple-touch-icon.png/x", "/apple-touch-icon.png.bak"):
+                self.assertFalse(mod._is_public(path), path)
+
+
+_GATE_ON = dict(
+    AUTH_DISABLED="false", AZURE_TENANT_ID="consumers", AZURE_CLIENT_ID="cid",
+    AZURE_CLIENT_SECRET="secret", ALLOWED_EMAILS="me@example.com",
+    SESSION_SECRET="test-secret",
+)
+_ROOT_ICONS = {
+    "/favicon.ico": ("image/x-icon", "frontend/static/assets/favicon.ico"),
+    "/apple-touch-icon.png": ("image/png", "frontend/static/assets/apple-touch-icon.png"),
+}
+
+
+@contextmanager
+def _real_app_gate_on():
+    """The real backend.main.app, imported fresh with the gate on (and the
+    original module put back afterwards, so other tests keep their references)."""
+    with _reloaded(**_GATE_ON):
+        saved = sys.modules.pop("backend.main", None)
+        try:
+            main = importlib.import_module("backend.main")
+            yield TestClient(main.app, follow_redirects=False)
+        finally:
+            sys.modules.pop("backend.main", None)
+            if saved is not None:
+                sys.modules["backend.main"] = saved
+
+
+class RootIconTests(unittest.TestCase):
+    def test_served_publicly_with_gate_on_get_and_head(self):
+        with _real_app_gate_on() as client:
+            for path, (ctype, asset) in _ROOT_ICONS.items():
+                with open(asset, "rb") as f:
+                    expected = f.read()
+                got = client.get(path)
+                self.assertEqual(got.status_code, 200, path)
+                self.assertEqual(got.headers["content-type"], ctype, path)
+                self.assertEqual(got.headers["cache-control"], "no-cache", path)
+                self.assertNotIn("set-cookie", got.headers, path)
+                self.assertEqual(got.content, expected, path)
+                head = client.head(path)
+                self.assertEqual(head.status_code, 200, path)
+                self.assertEqual(head.headers["content-type"], ctype, path)
+                self.assertEqual(head.headers["cache-control"], "no-cache", path)
+                self.assertNotIn("set-cookie", head.headers, path)
+                self.assertEqual(head.content, b"", path)
+
+    def test_neighbour_paths_still_require_login(self):
+        with _real_app_gate_on() as client:
+            for path in ("/favicon.ico.bak", "/favicon.ico/x", "/apple-touch-icon.png/x"):
+                resp = client.get(path)
+                self.assertEqual(resp.status_code, 307, path)
+                self.assertEqual(resp.headers["location"], "/auth/login", path)
+            self.assertEqual(client.get("/api/playlists").status_code, 401)
 
 
 class DisabledByDefaultTests(unittest.TestCase):

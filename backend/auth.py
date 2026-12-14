@@ -60,6 +60,10 @@ _PUBLIC_EXACT = {
     "/manifest.webmanifest",
     "/sw.js",
     "/offline.html",
+    # Root-level icons that browsers and iOS request without a session. Exact
+    # entries only, never a prefix: no neighbouring path becomes public.
+    "/favicon.ico",
+    "/apple-touch-icon.png",
 }
 
 
