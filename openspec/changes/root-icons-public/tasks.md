@@ -1,4 +1,5 @@
 Migrations: none
+Decisions: see proposal.md "Decisions (agreed at spec)" (1 HEAD via api_route, 2 real-app test).
 
 ## 1. Public routes (tests first)
 - [ ] 1.1 Tests in `tests/test_auth.py`: `_is_public` true for the two exact paths, false for `/favicon.ico.bak`, `/favicon.ico/x`, `/apple-touch-icon.png/x`; gated app serves both with 200, content type, `Cache-Control: no-cache`, no `Set-Cookie`, for GET and HEAD; neighbours redirect to `/auth/login`. Verify: new tests fail before 1.2, pass after.

@@ -23,3 +23,8 @@ no manifest or head-link change, no cookie/session change.
 
 ### New Capabilities
 - `root-icons`: public root-level icon routes.
+
+## Decisions (agreed at spec)
+
+1. HEAD is served by registering both routes with `api_route(methods=["GET","HEAD"])`; FastAPI's `@app.get` answers HEAD with 405.
+2. One test drives the real `backend.main.app` with the gate on, besides the stub app, so the real file paths and bytes are covered.
