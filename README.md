@@ -303,7 +303,8 @@ SESSION_SECRET=<long random value>  # set it, so logins survive a restart
 With `AUTH_DISABLED=false` and the credentials missing, **the app refuses to
 start** rather than coming up unprotected. When the gate is on, every route needs
 a session except `/health`, `/auth/*` and the PWA shell (`/static/*`,
-`/manifest.webmanifest`, `/sw.js`, `/offline.html`); API calls without one get a
+`/manifest.webmanifest`, `/sw.js`, `/offline.html`, and the root icons
+`/favicon.ico` and `/apple-touch-icon.png`); API calls without one get a
 `401`, browsers get redirected to Microsoft.
 
 In Azure, add a **Web** redirect URI of
