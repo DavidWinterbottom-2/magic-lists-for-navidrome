@@ -52,3 +52,6 @@ Proposed at spec (mine, for David to confirm or change at the spec gate):
 9. **Screenshots**: this is a visual change, so the spec PR carries renders of the approved SVG at 180, 32 and 16 px
    (light and dark page backgrounds) under `screenshots/`, rendered from the issue's SVG only. 390 px layout is
    irrelevant (no layout change).
+
+Correction found at implement: Pillow was *not* in any requirements file (only the manual generator used it), so decision 8's
+assumption was wrong. `Pillow>=10.0.0` is added to `requirements-dev.txt` only (tests and generator; never the image).
