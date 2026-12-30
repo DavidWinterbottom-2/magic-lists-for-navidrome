@@ -1,81 +1,129 @@
 #!/usr/bin/env python3
-"""Generate the Magic Lists app icons from the winterbottom brand mark.
+"""Generate the Magic Lists app icons from `frontend/static/assets/icon.svg`.
 
-The design system draws a brand mark as a rounded square filled with the amber
-accent and a bold monospace monogram in `--accent-ink` (see `.wb-brand__mark` in
-winterbottom.css). The installable-app icon is that same mark at icon sizes, so
-the PWA on a home screen matches the header inside the app.
+`icon.svg` (the approved radio-and-wand design, issue #69) is the only hand-edited
+artwork; every raster icon is rendered from it:
 
-Amber is taken from the dark-theme accent rather than the light one: an app icon
-sits on whatever wallpaper the user has, and the brighter tone stays legible on
-both. Regenerate with:  python scripts/generate-icons.py
+  icon-32.png / icon-192.png / icon-512.png   rounded tile, transparent corners
+  apple-touch-icon.png (180)                  full-bleed square: iOS applies its own mask
+  icon-maskable-512.png                       full-bleed square, mark scaled so every ink
+                                              pixel sits inside Android's 80% safe circle
+  favicon.ico                                 16, 32 and 48 px, each rendered at its own size
+
+Rendering is done by headless Chromium through Node Playwright (needs `node` and a
+global `playwright`, e.g. `NODE_PATH=$(npm root -g)`); Pillow only measures and packs
+the ICO. This is a manual tool: CI never runs it (the tests in tests/test_icons.py
+check the committed files instead). The output depends on the Chromium build, so a
+re-run reproduces the same artwork, not necessarily the same bytes.
+
+Regenerate with:  python3 scripts/generate-icons.py
 """
 
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
-
-ACCENT = (240, 178, 74)      # --accent (dark theme)
-ACCENT_INK = (36, 23, 3)     # --accent-ink (dark theme)
-MONO_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
+from PIL import Image
 
 OUT_DIR = Path(__file__).resolve().parent.parent / "frontend" / "static" / "assets"
-SUPERSAMPLE = 4              # draw large, downscale — cheap anti-aliasing
+SOURCE = OUT_DIR / "icon.svg"
+SAFE_RADIUS = 0.40  # Android maskable safe zone: circle of 40% of the side, centred
+SAFE_MARGIN_PX = 2  # keep anti-aliased edge pixels clear of the circle
+
+RENDER_JS = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const jobs = JSON.parse(process.env.ICON_JOBS);
+  const browser = await chromium.launch();
+  for (const job of jobs) {
+    const page = await browser.newPage({ viewport: { width: job.size, height: job.size }, deviceScaleFactor: 1 });
+    await page.setContent('<!doctype html><style>html,body{margin:0;background:transparent}svg{display:block;width:' +
+      job.size + 'px;height:' + job.size + 'px}</style>' + job.svg);
+    await page.screenshot({ path: job.out, omitBackground: true, clip: { x: 0, y: 0, width: job.size, height: job.size } });
+    await page.close();
+  }
+  await browser.close();
+})().catch(e => { console.error(e); process.exit(1); });
+"""
 
 
-def _draw_mark(size: int, radius_ratio: float, text_ratio: float) -> Image.Image:
-    """Render the mark at `size` px: rounded amber tile + centred "ML"."""
-    scale = size * SUPERSAMPLE
-    img = Image.new("RGBA", (scale, scale), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
+def render(jobs: list[dict]) -> None:
+    """Render {svg, size, out} jobs with Chromium in one browser session."""
+    env = dict(os.environ)
+    if "NODE_PATH" not in env:
+        env["NODE_PATH"] = subprocess.run(
+            ["npm", "root", "-g"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+    env["ICON_JOBS"] = json.dumps(jobs)
+    subprocess.run(["node", "-e", RENDER_JS], env=env, check=True)
 
-    draw.rounded_rectangle(
-        [(0, 0), (scale - 1, scale - 1)],
-        radius=int(scale * radius_ratio),
-        fill=ACCENT,
+
+def variant(svg: str, rounded: bool) -> str:
+    """The tile with or without rounded corners (touch icon and maskable are square)."""
+    return svg if rounded else svg.replace('rx="36"', 'rx="0"', 1)
+
+
+def mark_only(svg: str) -> str:
+    """The ink mark on a transparent tile, for measuring its extent."""
+    return re.sub(r"<rect width=\"180\" height=\"180\"[^>]*/>", "", svg, count=1)
+
+
+def maskable(svg: str, scale: float) -> str:
+    """Square amber tile with the mark scaled about the centre by `scale`."""
+    square = variant(svg, rounded=False)
+    return square.replace(
+        '<g transform="', f'<g transform="translate(90 90) scale({scale:.5f}) translate(-90 -90) ', 1
     )
 
-    font = ImageFont.truetype(MONO_BOLD, int(scale * text_ratio))
-    left, top, right, bottom = draw.textbbox((0, 0), "ML", font=font)
-    draw.text(
-        ((scale - (right - left)) / 2 - left, (scale - (bottom - top)) / 2 - top),
-        "ML",
-        font=font,
-        fill=ACCENT_INK,
-    )
 
-    return img.resize((size, size), Image.LANCZOS)
+def safe_scale(svg: str, workdir: Path) -> float:
+    """Largest scale (<=1) that keeps every ink pixel inside the maskable safe circle."""
+    side = 512
+    probe = workdir / "probe.png"
+    render([{"svg": mark_only(svg), "size": side, "out": str(probe)}])
+    img = Image.open(probe).convert("RGBA")
+    centre = (side - 1) / 2  # same convention as the pixel test
+    far = max(
+        ((x - centre) ** 2 + (y - centre) ** 2) ** 0.5
+        for y in range(side)
+        for x in range(side)
+        if img.getpixel((x, y))[3] > 0
+    )
+    return min(1.0, (SAFE_RADIUS * side - SAFE_MARGIN_PX) / far)
 
 
 def main() -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    svg = SOURCE.read_text()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        scale = safe_scale(svg, work)
+        jobs = [
+            {"svg": svg, "size": 32, "out": str(OUT_DIR / "icon-32.png")},
+            {"svg": svg, "size": 192, "out": str(OUT_DIR / "icon-192.png")},
+            {"svg": svg, "size": 512, "out": str(OUT_DIR / "icon-512.png")},
+            {"svg": variant(svg, rounded=False), "size": 180, "out": str(OUT_DIR / "apple-touch-icon.png")},
+            {"svg": maskable(svg, scale), "size": 512, "out": str(OUT_DIR / "icon-maskable-512.png")},
+        ] + [{"svg": svg, "size": s, "out": str(work / f"ico-{s}.png")} for s in (16, 32, 48)]
+        render(jobs)
 
-    # Standard icons: rounded tile, generous monogram.
-    for size in (192, 512):
-        _draw_mark(size, radius_ratio=0.22, text_ratio=0.42).save(
-            OUT_DIR / f"icon-{size}.png"
+        # Pillow's ICO writer resamples the base image to every size unless each size is
+        # supplied as its own frame, so hand it the per-size renders explicitly.
+        frames = [Image.open(work / f"ico-{s}.png").convert("RGBA") for s in (48, 32, 16)]
+        frames[0].save(
+            OUT_DIR / "favicon.ico",
+            format="ICO",
+            sizes=[(f.width, f.height) for f in frames],
+            append_images=frames[1:],
         )
 
-    # Apple touch icon: iOS applies its own mask, so ship square corners.
-    _draw_mark(180, radius_ratio=0.0, text_ratio=0.42).save(
-        OUT_DIR / "apple-touch-icon.png"
-    )
-
-    # Maskable: full bleed, monogram inside the 80% safe circle Android may crop to.
-    _draw_mark(512, radius_ratio=0.0, text_ratio=0.30).save(
-        OUT_DIR / "icon-maskable-512.png"
-    )
-
-    # Favicon: multi-resolution .ico so browser tabs and bookmarks stay crisp.
-    _draw_mark(64, radius_ratio=0.22, text_ratio=0.44).save(
-        OUT_DIR / "favicon.ico", sizes=[(16, 16), (32, 32), (48, 48), (64, 64)]
-    )
-
-    for path in sorted(OUT_DIR.glob("icon-*.png")):
-        print(f"  {path.name}  {path.stat().st_size:,} bytes")
-    print(f"  apple-touch-icon.png  {(OUT_DIR / 'apple-touch-icon.png').stat().st_size:,} bytes")
-    print(f"  favicon.ico  {(OUT_DIR / 'favicon.ico').stat().st_size:,} bytes")
+    print(f"maskable mark scale: {scale:.4f}")
+    for name in ("favicon.ico", "apple-touch-icon.png", "icon-32.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png"):
+        print(f"  {name}  {(OUT_DIR / name).stat().st_size:,} bytes")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
