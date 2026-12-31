@@ -10,6 +10,10 @@
 pytest>=8.0.0
 pytest-cov>=5.0.0
 
+# Pixel checks on the committed app icons (tests/test_icons.py) and the ICO packing in
+# scripts/generate-icons.py. Dev/CI only: the image never needs it.
+Pillow>=10.0.0
+
 # Browser end-to-end tests (e2e/) — REPO-STANDARDS §4.
 # playwright is PINNED, not floated: each release expects a specific browser
 # build, and the devcontainer ships pre-provisioned browsers. 1.56.0 is the
